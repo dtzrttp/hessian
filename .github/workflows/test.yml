@@ -1,0 +1,25 @@
+name: Test
+on: [push, pull_request]
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install MoonBit
+        run: |
+          curl -fsSL https://cli.moonbitlang.com/install/unix.sh | bash
+          echo "$HOME/.moon/bin" >> "$GITHUB_PATH"
+      - name: Require moonc 1.0.0-rc1 or newer
+        run: |
+          moon version --all | tee "$RUNNER_TEMP/versions"
+          version=$(awk '/^moonc / {print $2}' "$RUNNER_TEMP/versions")
+          dpkg --compare-versions "$(echo "${version#v}" | cut -d+ -f1 | sed 's/-/~/')" ge 1.0.0~rc1
+      - run: moon update
+      - run: moon fmt --check
+      - run: moon check --deny-warn
+      - run: moon test --target all
+      - run: moon build --target native
+      - run: moon run samples/graph && moon run samples/http
