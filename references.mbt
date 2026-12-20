@@ -45,3 +45,43 @@ fn Writer::definition(
   }
   i
 }
+
+///|
+fn Reader::type_name(self : Reader) -> String raise WireError {
+  if self.peek() is (0..<=31 | 0x30..<=0x33 | 0x52 | 0x53) {
+    let name = self.string()
+    self.types.push(name)
+    return name
+  }
+  let id = self.integer()
+  guard self.types.get(id) is Some(name) else {
+    raise Invalid(self.pos, "unknown type reference")
+  }
+  name
+}
+
+///|
+fn Reader::definition(self : Reader) -> Unit raise WireError {
+  let name = self.string()
+  let n = self.count()
+  let keys = [ for _ in 0..<n => self.string() ]
+  self.classes.push((name, keys))
+}
+
+///|
+fn Reader::instance(
+  self : Reader,
+  id : Int32,
+  depth : Int32,
+) -> Value raise WireError {
+  guard self.classes.get(id) is Some((name, keys)) else {
+    raise Invalid(self.pos, "unknown class reference")
+  }
+  let fields = []
+  let node = Value::Object(name, fields)
+  self.refs.push(node)
+  for key in keys {
+    fields.push((key, self.value(depth + 1)))
+  }
+  node
+}
