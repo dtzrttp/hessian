@@ -68,3 +68,83 @@ test "empty packet continuations, truncated bodies and invalid final tags" {
     }
   }
 }
+
+///|
+test "WS figs 1, 11 and 17 — standalone packets retain boundaries" {
+  let head = b"H\x02\x00"
+  let framed = head + b"O\x00\x01aO\x00\x01bP\x00\x01c\x80\x70\x01d\x81e"
+  let packets = @hessian.decode_packets(framed)
+  assert_eq(packets, [b"abc", b"", b"d", b"e"])
+  assert_eq(@hessian.encode_packets(packets), head + b"\x83abc\x80\x81d\x81e")
+  let large = b"x".repeat(65535)
+  let wire = head +
+    b"\xff" +
+    large[:127].to_owned() +
+    b"\x70\x80" +
+    large[:128].to_owned() +
+    b"\x7f\xff" +
+    large[:4095].to_owned() +
+    b"P\x10\x00" +
+    large[:4096].to_owned() +
+    b"O\xff\xff" +
+    large +
+    b"\x81z"
+  let expected = [
+    b"x".repeat(127),
+    b"x".repeat(128),
+    b"x".repeat(4095),
+    b"x".repeat(4096),
+    large + b"z",
+  ]
+  assert_eq(@hessian.decode_packets(wire), expected)
+  assert_eq(@hessian.encode_packets(expected), wire)
+  bad_rpc(wire)
+}
+
+///|
+test "WS fig 1 — successive envelopes share a header and references" {
+  let wire = b"H\x02\x00E\x01a\x91\x01kH\x01v\x91Z\x81N\x90ZE\x01b\x90\x80\x91\x01kQ\x90Z"
+  let frames = @hessian.decode_envelopes(wire)
+  assert_eq(frames.length(), 2)
+  let one = frames[0].1[0]
+  let two = frames[1].1[0]
+  assert_true(physical_equal(one.headers[0].1, two.footers[0].1))
+  assert_eq(@hessian.encode_envelopes(frames), wire)
+  try @hessian.decode_envelope(wire) catch {
+    _ => ()
+  } noraise {
+    _ => fail("extra envelope")
+  }
+  let empty = b"H\x02\x00E\x00ZE\x00Z"
+  assert_eq(@hessian.encode_envelopes(@hessian.decode_envelopes(empty)), empty)
+}
+
+///|
+test "empty sequences, mixed content and broken continuations fail" {
+  try @hessian.encode_packets([]) catch {
+    _ => ()
+  } noraise {
+    _ => fail("empty packets")
+  }
+  try @hessian.encode_envelopes([]) catch {
+    _ => ()
+  } noraise {
+    _ => fail("empty envelopes")
+  }
+  for
+    data in [
+      b"", b"H\x02\x00", b"H\x02\x00E\x00Z\x80", b"H\x02\x00\x80E\x00Z", b"H\x02\x00O\x00\x01x",
+      b"H\x02\x00\x80P\x00\x01", b"H\x02\x00E\x00ZE", b"H\x02\x01\x80", b"H\x02\x00E\x00\x8fZ",
+    ] {
+    try @hessian.decode_packets(data) catch {
+      _ => ()
+    } noraise {
+      _ => fail("bad packet stream")
+    }
+    try @hessian.decode_envelopes(data) catch {
+      _ => ()
+    } noraise {
+      _ => fail("bad envelope stream")
+    }
+  }
+}

@@ -27,23 +27,47 @@ fn Reader::headers(self : Reader) -> Array[(String, Value)] raise WireError {
 }
 
 ///|
-pub fn decode_envelope(
-  data : Bytes,
-  format~ : Format = Standard,
-) -> (String, Array[Chunk]) raise WireError {
-  read_frame(data, format, r => {
+fn Writer::packet(w : Writer, data : Bytes) -> Unit {
+  let mut start = 0
+  while data.length() - start > 65535 {
+    w.out.write_bytesview(b"O\xff\xff")
+    w.out.write_bytesview(data[start:start + 65535])
+    start += 65535
+  }
+  let n = data.length() - start
+  if n < 128 {
+    w.byte(0x80 + n)
+  } else if n < 4096 {
+    w.byte(0x70 + (n >> 8))
+    w.byte(n)
+  } else {
+    w.byte(0x50)
+    w.out.write_uint16_be(n.to_uint16())
+  }
+  w.out.write_bytesview(data[start:])
+}
+
+///|
+/// Emit one version header followed by one or more opaque packets.
+pub fn encode_packets(packets : ArrayView[Bytes]) -> Bytes raise WireError {
+  guard !packets.is_empty() else { raise Invalid(3, "expected packet") }
+  let w = message_writer(Standard)
+  for packet in packets {
+    w.packet(packet)
+  }
+  w.out.to_bytes()
+}
+
+///|
+/// Join continuation chunks while retaining boundaries between packets.
+pub fn decode_packets(data : Bytes) -> Array[Bytes] raise WireError {
+  read_frame(data, Standard, r => {
     r.version()
-    guard r.byte() == 0x45 else { raise Invalid(3, "expected envelope") }
-    let name = r.string()
-    let chunks = []
-    while r.peek() != 0x5a {
-      let headers = r.headers()
-      let body = r.packet()
-      let footers = r.headers()
-      chunks.push(Chunk::{ headers, body, footers, })
+    let packets = [r.packet()]
+    while r.pos < data.length() {
+      packets.push(r.packet())
     }
-    r.pos += 1
-    (name, chunks)
+    packets
   })
 }
 
@@ -60,36 +84,84 @@ fn Writer::headers(
 }
 
 ///|
+fn Reader::envelope(r : Reader) -> (String, Array[Chunk]) raise WireError {
+  guard r.byte() == 0x45 else { raise Invalid(r.pos - 1, "expected envelope") }
+  let name = r.string()
+  let chunks = []
+  while r.peek() != 0x5a {
+    let headers = r.headers()
+    let body = r.packet()
+    let footers = r.headers()
+    chunks.push(Chunk::{ headers, body, footers, })
+  }
+  r.pos += 1
+  (name, chunks)
+}
+
+///|
+fn Writer::envelope(
+  w : Writer,
+  name : String,
+  chunks : ArrayView[Chunk],
+) -> Unit raise WireError {
+  w.byte(0x45)
+  w.string(name)
+  for chunk in chunks {
+    w.headers(chunk.headers)
+    w.packet(chunk.body)
+    w.headers(chunk.footers)
+  }
+  w.byte(0x5a)
+}
+
+///|
+/// Read exactly one envelope, rejecting trailing data.
+pub fn decode_envelope(
+  data : Bytes,
+  format~ : Format = Standard,
+) -> (String, Array[Chunk]) raise WireError {
+  read_frame(data, format, r => {
+    r.version()
+    r.envelope()
+  })
+}
+
+///|
 pub fn encode_envelope(
   name : String,
   chunks : ArrayView[Chunk],
   format~ : Format = Standard,
 ) -> Bytes raise WireError {
-  let w = writer(format, true)
-  w.out.write_bytesview(b"H\x02\x00E")
-  w.string(name)
-  for chunk in chunks {
-    w.headers(chunk.headers)
-    let mut start = 0
-    let data = chunk.body
-    while data.length() - start > 65535 {
-      w.out.write_bytesview(b"O\xff\xff")
-      w.out.write_bytesview(data[start:start + 65535])
-      start += 65535
+  let w = message_writer(format)
+  w.envelope(name, chunks)
+  w.out.to_bytes()
+}
+
+///|
+/// A sequence has a single version header and shares the reference tables.
+pub fn decode_envelopes(
+  data : Bytes,
+  format~ : Format = Standard,
+) -> Array[(String, Array[Chunk])] raise WireError {
+  read_frame(data, format, r => {
+    r.version()
+    let envelopes = [r.envelope()]
+    while r.pos < data.length() {
+      envelopes.push(r.envelope())
     }
-    let n = data.length() - start
-    if n < 128 {
-      w.byte(0x80 + n)
-    } else if n < 4096 {
-      w.byte(0x70 + (n >> 8))
-      w.byte(n)
-    } else {
-      w.byte(0x50)
-      w.out.write_uint16_be(n.to_uint16())
-    }
-    w.out.write_bytesview(data[start:])
-    w.headers(chunk.footers)
+    envelopes
+  })
+}
+
+///|
+pub fn encode_envelopes(
+  envelopes : ArrayView[(String, Array[Chunk])],
+  format~ : Format = Standard,
+) -> Bytes raise WireError {
+  guard !envelopes.is_empty() else { raise Invalid(3, "expected envelope") }
+  let w = message_writer(format)
+  for entry in envelopes {
+    w.envelope(entry.0, entry.1)
   }
-  w.byte(0x5a)
   w.out.to_bytes()
 }

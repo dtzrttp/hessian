@@ -58,13 +58,19 @@ fn validate_fault(value : Value, pos : Int32) -> Unit raise WireError {
 }
 
 ///|
+fn message_writer(format : Format) -> Writer {
+  let w = writer(format, true)
+  w.out.write_bytesview(b"H\x02\x00")
+  w
+}
+
+///|
 /// Encode a complete RPC message, including H 02 00.
 pub fn encode_message(
   message : Message,
   format~ : Format = Standard,
 ) -> Bytes raise WireError {
-  let w = writer(format, true)
-  w.out.write_bytesview(b"H\x02\x00")
+  let w = message_writer(format)
   match message {
     Call(name, args) => {
       guard !name.is_empty() else { raise Invalid(4, "empty method") }
