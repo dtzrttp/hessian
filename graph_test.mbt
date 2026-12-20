@@ -1,0 +1,76 @@
+///|
+test "typed and untyped list forms can be mixed and share map types" {
+  let a : @hessian.Value = List(Some("T"), [Int(1)])
+  let b : @hessian.Value = Variable(Some("T"), [Int(1)])
+  vector(b"V\x01T\x91\x91", a)
+  exact(b"\x71\x01T\x91", a)
+  exact(b"U\x01T\x91Z", b)
+  vector(b"X\x91\x91", List(None, [Int(1)]))
+  exact(b"\x79\x91", List(None, [Int(1)]))
+  exact(b"W\x91Z", Variable(None, [Int(1)]))
+  let stream = b"U\x01T\x91ZM\x90Z\x71\x90\x91"
+  assert_eq(@hessian.encode_many([b, Map(Some("T"), []), a]), stream)
+  assert_eq(@hessian.encode_many(@hessian.decode_many(stream)), stream)
+  let eight = b"N".repeat(8)
+  exact(b"X\x98" + eight, List(None, Array::make(8, Null)))
+  exact(b"V\x00\x98" + eight, List(Some(""), Array::make(8, Null)))
+  for size in 0..<8 {
+    let items = Array::make(size, @hessian.Value::Null)
+    exact(
+      Bytes::make(1, (0x70 + size).to_byte()) + b"\x01T" + b"N".repeat(size),
+      List(Some("T"), items),
+    )
+    exact(
+      Bytes::make(1, (0x78 + size).to_byte()) + b"N".repeat(size),
+      List(None, items),
+    )
+  }
+}
+
+///|
+test "class slots 0 through 15, full index 16, and independent type IDs" {
+  let values = [ for i in 0..<17 => @hessian.Object("C" + i.to_string(), []) ]
+  let wire = @hessian.encode_many(values)
+  let decoded = @hessian.decode_many(wire)
+  assert_eq(decoded.length(), 17)
+  assert_eq(@hessian.encode_many(decoded), wire)
+  assert_true(wire.has_suffix(b"C\x03C15\x90\x6fC\x03C16\x90O\xa0"))
+  let mixed = b"C\x01A\x90C\x01B\x90M\x01XZ\x61\x60\x70\x90Q\x92"
+  let nodes = @hessian.decode_many(mixed)
+  assert_true(
+    nodes
+    is [
+      Map(Some("X"), _),
+      Object("B", _),
+      Object("A", _),
+      List(Some("X"), _),
+      _,
+    ],
+  )
+  assert_true(physical_equal(nodes[2], nodes[4]))
+  let repeated = @hessian.decode_many(b"M\x01TZM\x01TZ\x70\x91")
+  assert_true(repeated[2] is List(Some("T"), _))
+}
+
+///|
+test "map and list back edges survive graph round trips" {
+  let wire = b"W\x79Q\x90H\x01xQ\x91\x01yQ\x92ZQ\x92Z"
+  let node = @hessian.decode(wire)
+  guard node is Variable(None, [List(_, child), Map(_, entries), shared]) else {
+    fail("graph")
+  }
+  assert_true(physical_equal(child[0], node))
+  assert_true(physical_equal(entries[1].1, shared))
+  assert_eq(@hessian.encode(node), wire)
+  child.clear()
+  entries.clear()
+}
+
+///|
+test "class keys include field order and content equality is not identity" {
+  let wire = b"C\x01X\x91\x01a\x60NC\x01X\x91\x01b\x61N\x60NQ\x90"
+  let nodes = @hessian.decode_many(wire)
+  assert_false(physical_equal(nodes[0], nodes[2]))
+  assert_true(physical_equal(nodes[0], nodes[3]))
+  assert_eq(@hessian.encode_many(nodes), wire)
+}
