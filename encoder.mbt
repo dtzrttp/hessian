@@ -3,14 +3,21 @@ priv struct Writer {
   out : @buffer.Buffer
   format : Format
   compact : Bool
-  refs : Array[Value]
+  refs : Index[NodeKey]
   types : Map[String, Int32]
-  classes : Array[(String, Array[String])]
+  classes : Index[(String, Array[String])]
 }
 
 ///|
 fn writer(format : Format, compact : Bool) -> Writer {
-  { out: @buffer.Buffer(), format, compact, refs: [], types: {}, classes: [], }
+  {
+    out: @buffer.Buffer(),
+    format,
+    compact,
+    refs: Index(),
+    types: {},
+    classes: Index(),
+  }
 }
 
 ///|

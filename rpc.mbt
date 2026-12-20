@@ -13,7 +13,7 @@ pub fn overload(name : String, types : ArrayView[String]) -> String {
   if types.is_empty() {
     name
   } else {
-    name + "_" + types.to_owned().join("_")
+    name + "_" + types.join("_")
   }
 }
 

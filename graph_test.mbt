@@ -67,6 +67,48 @@ test "map and list back edges survive graph round trips" {
 }
 
 ///|
+test "reference indices survive promotion, collisions and back edges" {
+  let items = []
+  let root : @hessian.Value = List(None, items)
+  // Equal shallow hashes must never coalesce distinct nodes.
+  for _ in 0..<64 {
+    items.push(Object("Same", [("x", Int(7))]))
+  }
+  for i in 0..<64 {
+    items.push(items[i])
+  }
+  items.push(root)
+  let wire = @hessian.encode(root)
+  items.clear()
+  let decoded = @hessian.decode(wire)
+  guard decoded is List(_, xs) else { fail("expected list") }
+  for i in 0..<64 {
+    assert_true(physical_equal(xs[i], xs[64 + i]))
+    if i > 0 {
+      assert_false(physical_equal(xs[i], xs[i - 1]))
+    }
+  }
+  assert_true(physical_equal(xs[128], decoded))
+  assert_eq(@hessian.encode(decoded), wire)
+  xs.clear()
+}
+
+///|
+test "class indices survive promotion and reuse of earlier ordered fields" {
+  let nodes : Array[@hessian.Value] = [
+    for i in 0..<48 => Object(i.to_string(), [("x", Int(i)), ("y", Null)])
+  ]
+  nodes.push(Object("0", [("x", Int(1)), ("y", Null)]))
+  nodes.push(Object("47", [("x", Int(2)), ("y", Null)]))
+  nodes.push(Object("0", [("y", Null), ("x", Int(3))]))
+  let wire = @hessian.encode_many(nodes)
+  assert_true(
+    wire.has_suffix(b"\x60\x91NO\xbf\x92NC\x010\x92\x01y\x01xO\xc8\x30N\x93"),
+  )
+  assert_eq(@hessian.encode_many(@hessian.decode_many(wire)), wire)
+}
+
+///|
 test "class keys include field order and content equality is not identity" {
   let wire = b"C\x01X\x91\x01a\x60NC\x01X\x91\x01b\x61N\x60NQ\x90"
   let nodes = @hessian.decode_many(wire)
