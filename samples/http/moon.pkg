@@ -1,0 +1,10 @@
+import {
+  "dtzrttp/hessian",
+  "moonbitlang/async",
+  "moonbitlang/async/http" @web,
+  "moonbitlang/async/socket",
+}
+
+supported_targets = "native"
+
+pkgtype(kind: "executable")

@@ -1,0 +1,5 @@
+import {
+  "dtzrttp/hessian",
+}
+
+pkgtype(kind: "executable")
