@@ -54,3 +54,17 @@ test "packet boundary lengths and metadata" {
     assert_true(parts[0].footers is [("ok", Bool(true))])
   }
 }
+
+///|
+test "empty packet continuations, truncated bodies and invalid final tags" {
+  let prefix = b"H\x02\x00E\x01e\x90O\x00\x00"
+  let (_, chunks) = @hessian.decode_envelope(prefix + b"O\x00\x01a\x81b\x90Z")
+  assert_eq(chunks[0].body, b"ab")
+  for tail in [b"", b"P\x01\x00a", b"\x7f\xff", b"Z", b"O\xff\xff"] {
+    try @hessian.decode_envelope(prefix + tail) catch {
+      _ => ()
+    } noraise {
+      _ => fail("expected bad packet")
+    }
+  }
+}

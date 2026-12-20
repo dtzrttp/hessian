@@ -90,26 +90,47 @@ fn[T] read_frame(
 }
 
 ///|
+/// Binary and packet tags differ, but both end in a length-delimited
+/// final chunk. Allocate a joining buffer only for fragmented payloads.
+fn Reader::chunks(
+  self : Reader,
+  more : Int32,
+  size_of : (Int32) -> Int32 raise WireError,
+) -> Bytes raise WireError {
+  let mut tag = self.byte()
+  let first = self.take(size_of(tag))
+  if tag != more {
+    return first.to_owned()
+  }
+  let out = @buffer.Buffer(capacity=first.length())
+  out.write_bytesview(first)
+  while tag == more {
+    tag = self.byte()
+    out.write_bytesview(self.take(size_of(tag)))
+  }
+  out.to_bytes()
+}
+
+///|
+fn Reader::take(self : Reader, size : Int32) -> BytesView raise WireError {
+  if size > self.data.length() - self.pos {
+    raise Invalid(self.pos, "truncated payload")
+  }
+  let start = self.pos
+  self.pos += size
+  self.data[start:self.pos]
+}
+
+///|
 fn Reader::binary(self : Reader) -> Bytes raise WireError {
-  let out = @buffer.Buffer()
-  for ;; {
-    let tag = self.byte()
-    let size = match tag {
+  self.chunks(0x41, tag => {
+    match tag {
       0x20..<=0x2f => tag - 0x20
       0x34..<=0x37 => ((tag - 0x34) << 8) + self.byte()
       0x41 | 0x42 => self.short()
       _ => raise Invalid(self.pos - 1, "expected binary chunk")
     }
-    if size > self.data.length() - self.pos {
-      raise Invalid(self.pos, "truncated binary")
-    }
-    out.write_bytesview(self.data[self.pos:self.pos + size])
-    self.pos += size
-    if tag != 0x41 {
-      break
-    }
-  }
-  out.to_bytes()
+  })
 }
 
 ///|
@@ -160,6 +181,25 @@ fn Reader::string(self : Reader) -> String raise WireError {
       0x30..<=0x33 => ((tag - 0x30) << 8) + self.byte()
       0x52 | 0x53 => self.short()
       _ => raise Invalid(self.pos - 1, "expected string chunk")
+    }
+    // ASCII uses exactly one byte per UTF-16 unit. Probe without moving
+    // the cursor so mixed text still takes the strict scalar path.
+    if left >= 64 &&
+      left <= self.data.length() - self.pos &&
+      self.data[self.pos] < 0x80 {
+      let part = self.data[self.pos:self.pos + left]
+      try @ascii.decode(part) catch {
+        _ => ()
+      } noraise {
+        text => {
+          self.pos += left
+          if tag != 0x52 && out.is_empty() {
+            return text
+          }
+          out.write_string(text)
+          left = 0
+        }
+      }
     }
     while left > 0 {
       let mut n = self.point()

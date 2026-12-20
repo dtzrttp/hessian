@@ -8,25 +8,14 @@ pub(all) struct Chunk {
 
 ///|
 fn Reader::packet(self : Reader) -> Bytes raise WireError {
-  let out = @buffer.Buffer()
-  for ;; {
-    let tag = self.byte()
-    let size = match tag {
+  self.chunks(0x4f, tag => {
+    match tag {
       0x4f | 0x50 => self.short()
       0x70..<=0x7f => ((tag - 0x70) << 8) + self.byte()
       0x80..<=0xff => tag - 0x80
       _ => raise Invalid(self.pos - 1, "expected packet")
     }
-    if size > self.data.length() - self.pos {
-      raise Invalid(self.pos, "short packet")
-    }
-    out.write_bytesview(self.data[self.pos:self.pos + size])
-    self.pos += size
-    if tag != 0x4f {
-      break
-    }
-  }
-  out.to_bytes()
+  })
 }
 
 ///|

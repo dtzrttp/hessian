@@ -92,3 +92,34 @@ test "Java thousandths and standard IEEE single occupy the same tag" {
     is Reply(Double(12.25)),
   )
 }
+
+///|
+test "ASCII fast path preserves mixed UTF-8 and byte offsets" {
+  for n in [63, 64, 65, 128] {
+    let text = "x".repeat(n)
+    let ascii = b"x".repeat(n)
+    let tag = Bytes::from_array([0x30, n.to_byte()])
+    let mixed = Bytes::from_array([0x30, (n + 3).to_byte()]) +
+      ascii +
+      b"\xe4\xb8\xad\xf0\x9f\x8c\x8d"
+    exact(mixed, String(text + "中🌍"))
+    let first = Bytes::from_array([0x52, 0, n.to_byte()]) + ascii
+    vector(first + tag + ascii, String(text + text))
+    vector(first + mixed, String(text + text + "中🌍"))
+    vector(first + b"\x00", String(text))
+    let malformed = tag + b"x".repeat(n - 1) + b"\xff"
+    try @hessian.decode(malformed) catch {
+      @hessian.Invalid(offset, _) => assert_eq(offset, n + 1)
+    } noraise {
+      _ => fail("invalid UTF-8 at end of ASCII prefix")
+    }
+  }
+}
+
+///|
+test "empty binary fragments still require a final chunk" {
+  vector(b"A\x00\x00\x20", Binary(b""))
+  vector(b"A\x00\x01aA\x00\x00\x20", Binary(b"a"))
+  reject(b"A\x00\x00")
+  reject(b"A\x00\x01aB\x00\x02b")
+}
