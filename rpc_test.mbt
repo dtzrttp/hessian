@@ -128,3 +128,38 @@ test "duplicate fault fields and invalid message types" {
     }
   }
 }
+
+///|
+test "fault extension fields preserve shared detail values" {
+  let wire = b"H\x02\x00FH\x04code\x10ServiceException\x07message\x00\x06detailHZ\x05extraQ\x91Z"
+  let fault = @hessian.decode_message(wire)
+  guard fault is Fault(Map(None, fields)) else { fail("fault") }
+  assert_true(physical_equal(fields[2].1, fields[3].1))
+  assert_eq(@hessian.encode_message(fault), wire)
+  try @hessian.encode_message(Fault(Int(7))) catch {
+    _ => ()
+  } noraise {
+    _ => fail("non-map fault")
+  }
+  try @hessian.overload_arity("add", -1) catch {
+    _ => ()
+  } noraise {
+    _ => fail("negative arity")
+  }
+}
+
+///|
+test "all three reference tables span arguments and reset per message" {
+  let wire = b"H\x02\x00C\x01m\x94M\x01XZC\x01A\x91\x01x\x60Q\x90O\x90Q\x91\x70\x90"
+  guard @hessian.decode_message(wire)
+    is Call("m", [first, second, third, List(Some("X"), [])]) else {
+    fail("missing arguments")
+  }
+  guard second is Object("A", [("x", a)]) && third is Object("A", [("x", b)]) else {
+    fail("class reference")
+  }
+  assert_true(physical_equal(first, a) && physical_equal(second, b))
+  for suffix in [b"Q\x90", b"\x60", b"\x70\x90"] {
+    bad_rpc(b"H\x02\x00R" + suffix)
+  }
+}

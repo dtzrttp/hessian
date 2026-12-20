@@ -128,3 +128,53 @@ test "map and list type indices remain shared beyond 16 names" {
   assert_true(data.has_suffix(b"\x70\x90U\xc8\x3fZ"))
   assert_eq(@hessian.encode_many(@hessian.decode_many(data)), data)
 }
+
+///|
+test "wide integer encodings work for counts and all three indices" {
+  let zero = b"I\x00\x00\x00\x00"
+  let wire = b"V\x01TI\x00\x00\x00\x00M" +
+    zero +
+    b"ZC\x01A\xc8\x01\x01xO" +
+    zero +
+    b"Q\xd4\x00\x01Q" +
+    zero
+  let nodes = @hessian.decode_many(wire)
+  guard nodes
+    is [
+      List(Some("T"), []),
+      Map(Some("T"), []),
+      Object("A", [("x", map)]),
+      list,
+    ] else {
+    fail("references")
+  }
+  assert_true(physical_equal(map, nodes[1]) && physical_equal(list, nodes[0]))
+  let full = @hessian.encode_many(nodes, compact=false)
+  assert_eq(
+    @hessian.encode_many(@hessian.decode_many(full), compact=false),
+    full,
+  )
+}
+
+///|
+test "large maps with heterogeneous keys and a shared cycle" {
+  let nodes : Array[@hessian.Value] = [
+    for i in 0..<32 => List(None, [Int(i)])
+  ]
+  let entries = []
+  let m : @hessian.Value = Map(None, entries)
+  entries.push((Date(-60000), Long(5)))
+  entries.push((Binary(b"abc"), Double(12.25)))
+  entries.push((Bool(true), m))
+  nodes.push(m)
+  nodes.push(m)
+  let data = @hessian.encode_many(nodes)
+  entries.clear()
+  let copy = @hessian.decode_many(data)
+  guard copy[32] is Map(_, fields) else { fail("map") }
+  assert_true(
+    physical_equal(copy[32], copy[33]) && physical_equal(copy[32], fields[2].1),
+  )
+  assert_eq(@hessian.encode_many(copy), data)
+  fields.clear()
+}

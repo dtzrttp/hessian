@@ -1,8 +1,43 @@
 ///|
-/// Preserve the printed byte strings, including non-minimal forms.
-/// A canonical re-encode checks their meaning independently of width.
+/// Compare acyclic fixtures without calling either codec. Graph tests use
+/// physical identity instead of structural recursion.
+fn check_plain(
+  actual : @hessian.Value,
+  expected : @hessian.Value,
+) -> Unit raise {
+  match (actual, expected) {
+    (Null, Null) => ()
+    (Bool(a), Bool(b)) => assert_eq(a, b)
+    (Int(a), Int(b)) => assert_eq(a, b)
+    (Long(a), Long(b)) | (Date(a), Date(b)) => assert_eq(a, b)
+    (Double(a), Double(b)) =>
+      assert_eq(a.reinterpret_as_int64(), b.reinterpret_as_int64())
+    (String(a), String(b)) => assert_eq(a, b)
+    (Binary(a), Binary(b)) => assert_eq(a, b)
+    (List(t, a), List(u, b)) | (Variable(t, a), Variable(u, b)) => {
+      assert_true(t == u)
+      assert_eq(a.length(), b.length())
+      for i, v in a {
+        check_plain(v, b[i])
+      }
+    }
+    (Map(t, a), Map(u, b)) => {
+      assert_true(t == u)
+      assert_eq(a.length(), b.length())
+      for i, entry in a {
+        check_plain(entry.0, b[i].0)
+        check_plain(entry.1, b[i].1)
+      }
+    }
+    _ => fail("unexpected Hessian value type")
+  }
+}
+
+///|
+/// Preserve the printed wire form, including non-minimal widths.
 fn vector(wire : Bytes, value : @hessian.Value) -> Unit raise {
   let decoded = @hessian.decode(wire)
+  check_plain(decoded, value)
   let expected = @hessian.encode(value)
   assert_eq(@hessian.encode(decoded), expected)
   assert_eq(
@@ -138,6 +173,19 @@ test "serialization figs 24–25 — classes, mixed object forms and enum identi
   let car = b"C\x0bexample.Car\x92\x05color\x05model"
   let cars = @hessian.decode_many(
     car + b"O\x90\x03red\x08corvette\x60\x05green\x05civic",
+  )
+  assert_true(
+    cars
+    is [
+      Object(
+        "example.Car",
+        [("color", String("red")), ("model", String("corvette"))],
+      ),
+      Object(
+        "example.Car",
+        [("color", String("green")), ("model", String("civic"))],
+      ),
+    ],
   )
   assert_eq(
     @hessian.encode_many(cars),
