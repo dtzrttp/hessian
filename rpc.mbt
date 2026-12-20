@@ -101,33 +101,32 @@ pub fn decode_message(
   data : Bytes,
   format~ : Format = Standard,
 ) -> Message raise WireError {
-  let r = reader(data, format)
-  r.version()
-  let result : Message = match r.byte() {
-    0x43 => {
-      let name = r.string()
-      guard !name.is_empty() else { raise Invalid(4, "empty method") }
-      let n = r.count()
-      Call(name, [ for _ in 0..<n => r.value(0) ])
-    }
-    0x52 => Reply(r.value(0))
-    0x46 => {
-      let value = if r.peek() is (0x48 | 0x4d) {
-        r.value(0)
-      } else {
-        let fields = []
-        while r.peek() != 0x5a {
-          let key = r.string()
-          fields.push((Value::String(key), r.value(0)))
-        }
-        r.pos += 1
-        Value::Map(None, fields)
+  read_frame(data, format, r => {
+    r.version()
+    match r.byte() {
+      0x43 => {
+        let name = r.string()
+        guard !name.is_empty() else { raise Invalid(4, "empty method") }
+        let n = r.count()
+        Call(name, [ for _ in 0..<n => r.value(0) ])
       }
-      validate_fault(value, 4)
-      Fault(value)
+      0x52 => Reply(r.value(0))
+      0x46 => {
+        let value = if r.peek() is (0x48 | 0x4d) {
+          r.value(0)
+        } else {
+          let fields = []
+          while r.peek() != 0x5a {
+            let key = r.string()
+            fields.push((Value::String(key), r.value(0)))
+          }
+          r.pos += 1
+          Value::Map(None, fields)
+        }
+        validate_fault(value, 4)
+        Fault(value)
+      }
+      _ => raise Invalid(3, "expected call, reply or fault")
     }
-    _ => raise Invalid(3, "expected call, reply or fault")
-  }
-  r.finish()
-  result
+  })
 }

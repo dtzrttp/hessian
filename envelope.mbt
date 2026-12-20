@@ -42,20 +42,20 @@ pub fn decode_envelope(
   data : Bytes,
   format~ : Format = Standard,
 ) -> (String, Array[Chunk]) raise WireError {
-  let r = reader(data, format)
-  r.version()
-  guard r.byte() == 0x45 else { raise Invalid(3, "expected envelope") }
-  let name = r.string()
-  let chunks = []
-  while r.peek() != 0x5a {
-    let headers = r.headers()
-    let body = r.packet()
-    let footers = r.headers()
-    chunks.push(Chunk::{ headers, body, footers, })
-  }
-  r.pos += 1
-  r.finish()
-  (name, chunks)
+  read_frame(data, format, r => {
+    r.version()
+    guard r.byte() == 0x45 else { raise Invalid(3, "expected envelope") }
+    let name = r.string()
+    let chunks = []
+    while r.peek() != 0x5a {
+      let headers = r.headers()
+      let body = r.packet()
+      let footers = r.headers()
+      chunks.push(Chunk::{ headers, body, footers, })
+    }
+    r.pos += 1
+    (name, chunks)
+  })
 }
 
 ///|

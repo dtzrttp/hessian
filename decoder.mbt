@@ -66,10 +66,27 @@ fn Reader::count(self : Reader) -> Int32 raise WireError {
 }
 
 ///|
-fn Reader::finish(self : Reader) -> Unit raise WireError {
-  if self.pos != self.data.length() {
-    raise Invalid(self.pos, "trailing bytes")
+/// Discard back edges on failure. A rejected graph has no caller to
+/// break its cycles on reference-counted backends.
+fn[T] read_frame(
+  data : Bytes,
+  format : Format,
+  read : (Reader) -> T raise WireError,
+) -> T raise WireError {
+  let r = reader(data, format)
+  errdefer (for node in r.refs {
+    match node {
+      List(_, items) | Variable(_, items) => items.clear()
+      Map(_, pairs) => pairs.clear()
+      Object(_, fields) => fields.clear()
+      _ => ()
+    }
+  })
+  let result = read(r)
+  if r.pos != data.length() {
+    raise Invalid(r.pos, "trailing bytes")
   }
+  result
 }
 
 ///|

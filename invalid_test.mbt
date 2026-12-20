@@ -89,3 +89,16 @@ test "all one- and two-byte inputs either decode completely or raise" {
     }
   }
 }
+
+///|
+test "reject incomplete cycles and allow a reference at maximum depth" {
+  reject(b"WQ\x90")
+  reject(b"HNQ\x90Z@")
+  reject(b"C\x01A\x92\x01a\x01b\x60Q\x90")
+  let wire = b"\x79".repeat(257) + b"Q\x90"
+  let node = @hessian.decode(wire)
+  assert_eq(@hessian.encode(node), wire)
+  if node is List(_, items) {
+    items.clear()
+  }
+}

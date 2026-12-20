@@ -106,10 +106,7 @@ pub fn decode(
   data : Bytes,
   format~ : Format = Standard,
 ) -> Value raise WireError {
-  let r = reader(data, format)
-  let value = r.value(0)
-  r.finish()
-  value
+  read_frame(data, format, r => r.value(0))
 }
 
 ///|
@@ -118,17 +115,18 @@ pub fn decode_many(
   data : Bytes,
   format~ : Format = Standard,
 ) -> Array[Value] raise WireError {
-  let r = reader(data, format)
-  let values = []
-  while r.pos < data.length() {
-    values.push(r.value(0))
-  }
-  values
+  read_frame(data, format, r => {
+    let values = []
+    while r.pos < data.length() {
+      values.push(r.value(0))
+    }
+    values
+  })
 }
 
 ///|
 fn Reader::value(self : Reader, depth : Int32) -> Value raise WireError {
-  if depth > 256 {
+  if depth > 256 && self.peek() != 0x51 {
     raise Invalid(self.pos, "nesting too deep")
   }
   while self.peek() == 0x43 {
