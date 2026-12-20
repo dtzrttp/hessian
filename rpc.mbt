@@ -1,0 +1,133 @@
+///|
+/// A fault carries its original map so detail objects, extra fields
+/// and references keep their identities.
+pub(all) enum Message {
+  Call(String, Array[Value])
+  Reply(Value)
+  Fault(Value)
+}
+
+///|
+/// Mangling uses the declared signature, never runtime argument types.
+pub fn overload(name : String, types : ArrayView[String]) -> String {
+  if types.is_empty() {
+    name
+  } else {
+    name + "_" + types.to_owned().join("_")
+  }
+}
+
+///|
+pub fn overload_arity(name : String, count : Int32) -> String raise WireError {
+  guard count >= 0 else { raise Invalid(0, "negative arity") }
+  name + "_" + count.to_string()
+}
+
+///|
+pub fn fault(code : String, message : String, detail? : Value) -> Message {
+  let fields : Array[(Value, Value)] = [
+    (String("code"), String(code)),
+    (String("message"), String(message)),
+  ]
+  if detail is Some(d) {
+    fields.push((String("detail"), d))
+  }
+  Fault(Map(None, fields))
+}
+
+///|
+fn validate_fault(value : Value, pos : Int32) -> Unit raise WireError {
+  guard value is Map(_, entries) else {
+    raise Invalid(pos, "expected fault map")
+  }
+  let mut code = false
+  let mut message = false
+  for entry in entries {
+    match entry {
+      (String("code"), String(s)) if !code && !s.is_empty() => code = true
+      (String("message"), String(_)) if !message => message = true
+      (String("code" | "message"), _) =>
+        raise Invalid(pos, "invalid fault field")
+      (String(_), _) => ()
+      _ => raise Invalid(pos, "expected fault field name")
+    }
+  }
+  if !code || !message {
+    raise Invalid(pos, "missing fault code or message")
+  }
+}
+
+///|
+/// Encode a complete RPC message, including H 02 00.
+pub fn encode_message(
+  message : Message,
+  format~ : Format = Standard,
+) -> Bytes raise WireError {
+  let w = writer(format, true)
+  w.out.write_bytesview(b"H\x02\x00")
+  match message {
+    Call(name, args) => {
+      guard !name.is_empty() else { raise Invalid(4, "empty method") }
+      w.byte(0x43)
+      w.string(name)
+      w.integer(args.length())
+      for arg in args {
+        w.value(arg, 0)
+      }
+    }
+    Reply(v) => {
+      w.byte(0x52)
+      w.value(v, 0)
+    }
+    Fault(v) => {
+      validate_fault(v, 4)
+      w.byte(0x46)
+      w.value(v, 0)
+    }
+  }
+  w.out.to_bytes()
+}
+
+///|
+fn Reader::version(self : Reader) -> Unit raise WireError {
+  guard self.byte() == 0x48 && self.byte() == 2 && self.byte() == 0 else {
+    raise Invalid(0, "expected Hessian 2.0")
+  }
+}
+
+///|
+/// Accept both the F map grammar in WS fig 12 and the bare pairs in fig 1.
+pub fn decode_message(
+  data : Bytes,
+  format~ : Format = Standard,
+) -> Message raise WireError {
+  let r = reader(data, format)
+  r.version()
+  let result : Message = match r.byte() {
+    0x43 => {
+      let name = r.string()
+      guard !name.is_empty() else { raise Invalid(4, "empty method") }
+      let n = r.count()
+      Call(name, [ for _ in 0..<n => r.value(0) ])
+    }
+    0x52 => Reply(r.value(0))
+    0x46 => {
+      let value = if r.peek() is (0x48 | 0x4d) {
+        r.value(0)
+      } else {
+        let fields = []
+        while r.peek() != 0x5a {
+          let key = r.string()
+          fields.push((Value::String(key), r.value(0)))
+        }
+        r.pos += 1
+        Value::Map(None, fields)
+      }
+      validate_fault(value, 4)
+      Fault(value)
+    }
+    _ => raise Invalid(3, "expected call, reply or fault")
+  }
+  r.finish()
+  result
+}
