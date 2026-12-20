@@ -127,11 +127,13 @@ fn Writer::chunk(
 
 ///|
 fn Writer::binary(self : Writer, data : Bytes) -> Unit {
+  // A fresh hessian-lite output buffer holds 8 KiB including the header.
+  let limit = if self.format == Java { 8192 - 3 } else { 65535 }
   let mut start = 0
-  while data.length() - start > 65535 {
-    self.chunk(65535, binary=true, last=false)
-    self.out.write_bytesview(data[start:start + 65535])
-    start += 65535
+  while data.length() - start > limit {
+    self.chunk(limit, binary=true, last=false)
+    self.out.write_bytesview(data[start:start + limit])
+    start += limit
   }
   self.chunk(data.length() - start, binary=true, last=true)
   self.out.write_bytesview(data[start:])
@@ -139,9 +141,10 @@ fn Writer::binary(self : Writer, data : Bytes) -> Unit {
 
 ///|
 fn Writer::string(self : Writer, s : String) -> Unit raise WireError {
+  let limit = if self.format == Java { 32768 } else { 65535 }
   let mut start = 0
   for ;; {
-    let mut count = (s.length() - start).min(65535)
+    let mut count = (s.length() - start).min(limit)
     if count > 0 && s[start + count - 1] is (0xd800..<=0xdbff) {
       if start + count == s.length() {
         raise Invalid(self.out.length(), "unpaired surrogate")
