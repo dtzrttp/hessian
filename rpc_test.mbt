@@ -75,3 +75,56 @@ test "invalid RPC versions, counts, tags, fault shapes and trailing payloads" {
     bad_rpc(wire)
   }
 }
+
+///|
+test "WS 4.1.1 — reserved methods require explicit protocol handling" {
+  let control = @hessian.Call("_hessian_ping", [])
+  let wire = b"H\x02\x00C\x0d_hessian_ping\x90"
+  bad_rpc(wire)
+  try @hessian.encode_message(control) catch {
+    _ => ()
+  } noraise {
+    _ => fail("reserved method accepted as application method")
+  }
+  assert_eq(@hessian.encode_message(control, allow_reserved=true), wire)
+  assert_true(
+    @hessian.decode_message(wire, allow_reserved=true)
+    is Call("_hessian_ping", []),
+  )
+  let ordinary = @hessian.Call("read_hessian_value", [])
+  assert_true(
+    @hessian.decode_message(@hessian.encode_message(ordinary))
+    is Call("read_hessian_value", []),
+  )
+}
+
+///|
+test "Java fault without an exception message preserves the null" {
+  let wire = b"H\x02\x00FH\x04code\x10ServiceException\x07messageNZ"
+  bad_rpc(wire)
+  let decoded = @hessian.decode_message(wire, format=Java)
+  assert_true(decoded is Fault(Map(None, [_, (String("message"), Null)])))
+  assert_eq(@hessian.encode_message(decoded, format=Java), wire)
+  try @hessian.encode_message(decoded) catch {
+    _ => ()
+  } noraise {
+    _ => fail("null message outside Java mode")
+  }
+}
+
+///|
+test "duplicate fault fields and invalid message types" {
+  let prefix = b"H\x02\x00FH\x04code\x10ServiceException\x07message"
+  for
+    tail in [
+      b"\x00\x04code\x01xZ", b"\x00\x07message\x00Z", b"\x00\x06detailN\x06detailNZ",
+      b"\x90Z",
+    ] {
+    bad_rpc(prefix + tail)
+    try @hessian.decode_message(prefix + tail, format=Java) catch {
+      _ => ()
+    } noraise {
+      _ => fail("malformed Java fault")
+    }
+  }
+}

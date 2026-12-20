@@ -36,17 +36,24 @@ pub fn fault(code : String, message : String, detail? : Value) -> Message {
 }
 
 ///|
-fn validate_fault(value : Value, pos : Int32) -> Unit raise WireError {
+fn validate_fault(
+  value : Value,
+  format : Format,
+  pos : Int32,
+) -> Unit raise WireError {
   guard value is Map(_, entries) else {
     raise Invalid(pos, "expected fault map")
   }
   let mut code = false
   let mut message = false
+  let mut detail = false
   for entry in entries {
     match entry {
       (String("code"), String(s)) if !code && !s.is_empty() => code = true
       (String("message"), String(_)) if !message => message = true
-      (String("code" | "message"), _) =>
+      (String("message"), Null) if !message && format == Java => message = true
+      (String("detail"), _) if !detail => detail = true
+      (String("code" | "message" | "detail"), _) =>
         raise Invalid(pos, "invalid fault field")
       (String(_), _) => ()
       _ => raise Invalid(pos, "expected fault field name")
@@ -65,15 +72,28 @@ fn message_writer(format : Format) -> Writer {
 }
 
 ///|
-/// Encode a complete RPC message, including H 02 00.
+fn validate_method(
+  name : String,
+  allow_reserved : Bool,
+) -> Unit raise WireError {
+  guard !name.is_empty() else { raise Invalid(4, "empty method") }
+  if !allow_reserved && name.has_prefix("_hessian_") {
+    raise Invalid(4, "reserved method name")
+  }
+}
+
+///|
+/// Encode a complete RPC message. Only protocol handlers should opt in
+/// to the reserved _hessian_ method namespace.
 pub fn encode_message(
   message : Message,
   format~ : Format = Standard,
+  allow_reserved~ : Bool = false,
 ) -> Bytes raise WireError {
   let w = message_writer(format)
   match message {
     Call(name, args) => {
-      guard !name.is_empty() else { raise Invalid(4, "empty method") }
+      validate_method(name, allow_reserved)
       w.byte(0x43)
       w.string(name)
       w.integer(args.length())
@@ -86,7 +106,7 @@ pub fn encode_message(
       w.value(v, 0)
     }
     Fault(v) => {
-      validate_fault(v, 4)
+      validate_fault(v, format, 4)
       w.byte(0x46)
       w.value(v, 0)
     }
@@ -102,17 +122,18 @@ fn Reader::version(self : Reader) -> Unit raise WireError {
 }
 
 ///|
-/// Accept both the F map grammar in WS fig 12 and the bare pairs in fig 1.
+/// Accept F map and bare fault pairs. Reserved _hessian_ calls are opt-in.
 pub fn decode_message(
   data : Bytes,
   format~ : Format = Standard,
+  allow_reserved~ : Bool = false,
 ) -> Message raise WireError {
   read_frame(data, format, r => {
     r.version()
     match r.byte() {
       0x43 => {
         let name = r.string()
-        guard !name.is_empty() else { raise Invalid(4, "empty method") }
+        validate_method(name, allow_reserved)
         let n = r.count()
         Call(name, [ for _ in 0..<n => r.value(0) ])
       }
@@ -129,7 +150,7 @@ pub fn decode_message(
           r.pos += 1
           Value::Map(None, fields)
         }
-        validate_fault(value, 4)
+        validate_fault(value, format, 4)
         Fault(value)
       }
       _ => raise Invalid(3, "expected call, reply or fault")
