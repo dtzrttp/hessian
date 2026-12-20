@@ -4,7 +4,7 @@ priv struct Writer {
   format : Format
   compact : Bool
   refs : Index[NodeKey]
-  types : Map[String, Int32]
+  types : Index[String]
   classes : Index[(String, Array[String])]
 }
 
@@ -15,7 +15,7 @@ fn writer(format : Format, compact : Bool) -> Writer {
     format,
     compact,
     refs: Index(),
-    types: {},
+    types: Index(),
     classes: Index(),
   }
 }
@@ -161,6 +161,10 @@ fn Writer::string(self : Writer, s : String) -> Unit raise WireError {
     let end = start + count
     self.chunk(count, binary=false, last=end == s.length())
     for i = start; i < end; {
+      if s[i] < 0x80 {
+        self.out.write_byte(s[i].to_byte())
+        continue i + 1
+      }
       guard s.get_char(i) is Some(ch) else {
         raise Invalid(self.out.length(), "invalid UTF-16")
       }

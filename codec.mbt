@@ -6,7 +6,9 @@ pub fn encode(
   format~ : Format = Standard,
   compact~ : Bool = true,
 ) -> Bytes raise WireError {
-  encode_many([value], format~, compact~)
+  let w = writer(format, compact)
+  w.value(value, 0)
+  w.out.to_bytes()
 }
 
 ///|

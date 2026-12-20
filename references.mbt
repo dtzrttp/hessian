@@ -1,39 +1,56 @@
 ///|
-/// Small messages use a flat table. On promotion, preserve exactly the
-/// same insertion indices, including any in-progress parent nodes.
+/// Keep singletons inline and defer hashing until a message has more than
+/// 16 entries. On promotion, preserve even in-progress parent indices.
+priv enum Entries[K] {
+  Empty
+  Single(K)
+  Small(Array[K])
+  Large(Map[K, Int32])
+}
+
+///|
 priv struct Index[K] {
-  small : Array[K]
-  mut table : Map[K, Int32]?
+  mut entries : Entries[K]
 }
 
 ///|
 fn[K] Index::Index() -> Index[K] {
-  { small: [], table: None, }
+  { entries: Empty, }
 }
 
 ///|
 fn[K : Eq + Hash] Index::intern(self : Index[K], key : K) -> (Int32, Bool) {
-  let table = match self.table {
-    Some(t) => t
-    None => {
-      for i, item in self.small {
-        if item == key {
+  let table = match self.entries {
+    Empty => {
+      self.entries = Single(key)
+      return (0, true)
+    }
+    Single(first) => {
+      if key == first {
+        return (0, false)
+      }
+      self.entries = Small([first, key])
+      return (1, true)
+    }
+    Small(items) => {
+      for i, item in items {
+        if key == item {
           return (i, false)
         }
       }
-      let next = self.small.length()
+      let next = items.length()
       if next < 16 {
-        self.small.push(key)
+        items.push(key)
         return (next, true)
       }
       let t : Map[K, Int32] = Map([])
-      for i, item in self.small {
+      for i, item in items {
         t[item] = i
       }
-      self.small.clear()
-      self.table = Some(t)
+      self.entries = Large(t)
       t
     }
+    Large(t) => t
   }
   let next = table.length()
   let id = table.get_or_init(key, () => next)
@@ -107,11 +124,11 @@ fn Writer::seen(self : Writer, value : Value) -> Bool {
 
 ///|
 fn Writer::type_name(self : Writer, name : String) -> Unit raise WireError {
-  if self.types.get(name) is Some(i) {
-    self.integer(i)
-  } else {
-    self.types[name] = self.types.length()
+  let (id, fresh) = self.types.intern(name)
+  if fresh {
     self.string(name)
+  } else {
+    self.integer(id)
   }
 }
 

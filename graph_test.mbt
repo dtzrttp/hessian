@@ -116,3 +116,15 @@ test "class keys include field order and content equality is not identity" {
   assert_true(physical_equal(nodes[0], nodes[3]))
   assert_eq(@hessian.encode_many(nodes), wire)
 }
+
+///|
+test "map and list type indices remain shared beyond 16 names" {
+  let values : Array[@hessian.Value] = [
+    for i in 0..<64 => Map(Some("T" + i.to_string()), [])
+  ]
+  values.push(List(Some("T0"), []))
+  values.push(Variable(Some("T63"), []))
+  let data = @hessian.encode_many(values)
+  assert_true(data.has_suffix(b"\x70\x90U\xc8\x3fZ"))
+  assert_eq(@hessian.encode_many(@hessian.decode_many(data)), data)
+}
