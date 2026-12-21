@@ -1,6 +1,6 @@
 # hessian
 
-纯 MoonBit 的 Hessian 2.0 序列化与 RPC 库，在调用方 `moon.pkg` 中加入 `import { "dtzrttp/hessian" }` 即可使用。
+纯 MoonBit 的 Hessian 2.0 库，可编解码二进制数据、保留对象图中的共享与循环引用、读写 RPC 报文。
 
 **编解码**
 
@@ -44,20 +44,27 @@ fn main raise {
 | 全部标量、紧凑编码、UTF-16 计长分块 | 反射与自动类型映射框架 |
 | List、Map、类与对象、三类引用表 | Dubbo 私有扩展 |
 | Call、Reply、Fault、方法重载 | Hessian 1.0 旧报文 |
-| 信封头尾和原始分包 | 信封压缩、加密 |
+| 连续分包、连续信封及其头尾字段 | 信封压缩、加密 |
 
-默认按规范把 `0x5f` 读作 IEEE float32。与 hessian-lite 互通时，编解码两端传 `format=Java`，使用千分值和 Java 代理对编码。嵌套深度上限为 256，根节点计 0。Native 下用完循环图后请断开回边。
+- 默认按规范把 `0x5f` 读作 IEEE float32。与 hessian-lite 互通时，编解码都传 `format=Java`，使用千分值和 Java 代理对编码，并允许 Fault 的 `message` 为 null。
+- `_hessian_` 前缀保留给协议处理程序，可在报文编解码时传 `allow_reserved=true`。嵌套深度上限为 256，根节点计 0。Native 下用完循环图后请断开回边。
 
-**运行**
+**本地接入**　将本仓库克隆到调用方 `app/` 旁，在共同父目录运行 `moon work init app hessian`（已有工作区用 `moon work use app hessian`）。在 `app/moon.mod` 的 `import` 块加入 `"dtzrttp/hessian@0.1.0"`，在调用包的 `moon.pkg` 中加入 `import { "dtzrttp/hessian" }`。
+
+**运行**（moonc ≥ 1.0.0-rc1）
 
 ```sh
+git clone https://github.com/dtzrttp/hessian.git
+cd hessian
 moon version --all
+moon update
 moon fmt --check
-moon check --deny-warn
+moon check --deny-warn --target all
 moon test --target all
+moon build
 moon build --target native
 moon run samples/graph  # shared = true, cycle = true
 moon run samples/http   # 本机 HTTP POST，add2(2, 3) = 5
 ```
 
-**致谢**　参考 Hessian 2.0 [序列化规范](https://hessian.caucho.com/doc/hessian-serialization.html)和 [Web 服务规范](https://hessian.caucho.com/doc/hessian-ws.html)，与 [dubbo-hessian-lite](https://github.com/apache/dubbo-hessian-lite)（Apache-2.0）做双向验证。纯 MoonBit 独立实现，未复制参考项目代码。[MIT](LICENSE)。
+**致谢**　参考 Hessian 2.0 [序列化规范](http://hessian.caucho.com/doc/hessian-serialization.html)和 [Web 服务规范](http://hessian.caucho.com/doc/hessian-ws.html)，与 [dubbo-hessian-lite](https://github.com/apache/dubbo-hessian-lite) 4.0.5（Apache-2.0）做双向验证。纯 MoonBit 独立实现，未复制参考项目代码。[MIT](LICENSE)。
