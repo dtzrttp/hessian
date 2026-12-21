@@ -178,3 +178,16 @@ test "large maps with heterogeneous keys and a shared cycle" {
   assert_eq(@hessian.encode_many(copy), data)
   fields.clear()
 }
+
+///|
+test "string-keyed records remain distinct when the index grows" {
+  let records = [
+    for i in 0..<128 => {
+      @hessian.Map(None, [(String("id"), String(i.to_string()))])
+    }
+  ]
+  records.push(records[127])
+  let copy = @hessian.decode_many(@hessian.encode_many(records))
+  assert_false(physical_equal(copy[0], copy[127]))
+  assert_true(physical_equal(copy[127], copy[128]))
+}

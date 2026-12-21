@@ -102,3 +102,19 @@ test "reject incomplete cycles and allow a reference at maximum depth" {
     items.clear()
   }
 }
+
+///|
+test "a class definition before a terminal back edge adds no nesting" {
+  let prefix = b"\x79".repeat(257)
+  let declaration = b"C\x01X\x90"
+  let nodes = @hessian.decode_many(prefix + declaration + b"Q\x90\x60")
+  assert_true(nodes is [List(_, _), Object("X", [])])
+  assert_eq(
+    @hessian.encode_many(nodes),
+    prefix + b"Q\x90" + declaration + b"\x60",
+  )
+  if nodes[0] is List(_, items) {
+    items.clear()
+  }
+  reject(prefix + declaration + b"N")
+}

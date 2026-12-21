@@ -128,14 +128,14 @@ pub fn decode_many(
 
 ///|
 fn Reader::value(self : Reader, depth : Int32) -> Value raise WireError {
-  if depth > 256 && self.peek() != 0x51 {
-    raise Invalid(self.pos, "nesting too deep")
-  }
   while self.peek() == 0x43 {
     self.pos += 1
     self.definition()
   }
   let tag = self.peek()
+  if depth > 256 && tag != 0x51 {
+    raise Invalid(self.pos, "nesting too deep")
+  }
   match tag {
     0..<=31 | 0x30..<=0x33 | 0x52 | 0x53 => return String(self.string())
     0x20..<=0x2f | 0x34..<=0x37 | 0x41 | 0x42 => return Binary(self.binary())

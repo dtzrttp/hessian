@@ -163,3 +163,8 @@ test "all three reference tables span arguments and reset per message" {
     bad_rpc(b"H\x02\x00R" + suffix)
   }
 }
+
+///|
+test "fault metadata needs string keys, including extensions" {
+  bad_rpc(b"H\x02\x00FH\x04code\x10ServiceException\x07message\x00\x91NZ")
+}
