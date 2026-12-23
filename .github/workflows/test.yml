@@ -22,6 +22,7 @@ jobs:
       - run: moon fmt --check
       - run: moon check --deny-warn --target all
       - run: moon test --target all
+      - run: moon test --release --target all
       - run: moon build
       - run: moon build --target native
       - run: moon run samples/graph && moon run samples/http
