@@ -177,7 +177,7 @@ fn Reader::value(self : Reader, depth : Int32) -> Value raise WireError {
       Double(
         match self.format {
           Standard => Float::reinterpret_from_int(bits).to_double()
-          Java => bits.to_double() / 1000
+          Java => bits.to_double() * 0.001
         },
       )
     }

@@ -6,7 +6,7 @@
 
 | 值 | 默认 `Standard` | `format=Java` |
 | --- | --- | --- |
-| `12.25` | `5f 41 44 00 00`（float32） | `5f 00 00 2f da`（有符号整数除以 1000） |
+| `12.25` | `5f 41 44 00 00`（float32） | `5f 00 00 2f da`（有符号整数乘以 0.001） |
 | `🌍` | `02 f0 9f 8c 8d`（UTF-8） | `02 ed a0 bc ed bc 8d`（CESU-8） |
 | Fault 的 `message` | 字符串 | 字符串或 null |
 
@@ -75,6 +75,6 @@ moon run samples/graph  # shared = true, cycle = true
 moon run samples/http   # 本机 HTTP POST，add2(2, 3) = 5
 ```
 
-**复核 Java 互通**　运行 `moon test interop_test.mbt`。五组向量由 OpenJDK 25 和 `org.apache.dubbo:hessian-lite:4.0.5` 生成。[测试源码](https://github.com/dtzrttp/hessian/blob/main/interop_test.mbt)列出每组的写入调用，测试无需 JVM。
+**复核 Java 互通**　运行 `moon test interop_test.mbt`。六项测试使用 OpenJDK 25 和 `org.apache.dubbo:hessian-lite:4.0.5` 生成的字节，覆盖千分值的浮点舍入。[测试源码](https://github.com/dtzrttp/hessian/blob/main/interop_test.mbt)列出输入和预期结果，测试无需 JVM。
 
 **致谢**　参考 Hessian 2.0 [序列化规范](http://hessian.caucho.com/doc/hessian-serialization.html)和 [Web 服务规范](http://hessian.caucho.com/doc/hessian-ws.html)，与 [dubbo-hessian-lite](https://github.com/apache/dubbo-hessian-lite) 4.0.5（Apache-2.0）做双向验证。纯 MoonBit 独立实现，未复制参考项目代码。[MIT](LICENSE)。

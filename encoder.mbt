@@ -99,7 +99,7 @@ fn Writer::double(self : Writer, x : Double) -> Unit {
       x != 0 &&
       scaled >= -2147483648.0 &&
       scaled <= 2147483647.0 &&
-      scaled.to_int().to_double() / 1000 == x {
+      scaled.to_int().to_double() * 0.001 == x {
       self.byte(0x5f)
       self.out.write_int_be(scaled.to_int())
       return
