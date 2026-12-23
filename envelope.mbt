@@ -51,7 +51,7 @@ fn Writer::packet(w : Writer, data : Bytes) -> Unit {
 /// Emit one version header followed by one or more opaque packets.
 pub fn encode_packets(packets : ArrayView[Bytes]) -> Bytes raise WireError {
   guard !packets.is_empty() else { raise Invalid(3, "expected packet") }
-  let w = message_writer(Standard)
+  let w = message_writer(Standard, 0)
   for packet in packets {
     w.packet(packet)
   }
@@ -61,7 +61,7 @@ pub fn encode_packets(packets : ArrayView[Bytes]) -> Bytes raise WireError {
 ///|
 /// Join continuation chunks while retaining boundaries between packets.
 pub fn decode_packets(data : Bytes) -> Array[Bytes] raise WireError {
-  read_frame(data, Standard, r => {
+  read_frame(data, Standard, 0, r => {
     r.version()
     let packets = [r.packet()]
     while r.pos < data.length() {
@@ -119,8 +119,9 @@ fn Writer::envelope(
 pub fn decode_envelope(
   data : Bytes,
   format~ : Format = Standard,
+  max_depth~ : Int32 = 256,
 ) -> (String, Array[Chunk]) raise WireError {
-  read_frame(data, format, r => {
+  read_frame(data, format, max_depth, r => {
     r.version()
     r.envelope()
   })
@@ -131,8 +132,9 @@ pub fn encode_envelope(
   name : String,
   chunks : ArrayView[Chunk],
   format~ : Format = Standard,
+  max_depth~ : Int32 = 256,
 ) -> Bytes raise WireError {
-  let w = message_writer(format)
+  let w = message_writer(format, max_depth)
   w.envelope(name, chunks)
   w.out.to_bytes()
 }
@@ -142,8 +144,9 @@ pub fn encode_envelope(
 pub fn decode_envelopes(
   data : Bytes,
   format~ : Format = Standard,
+  max_depth~ : Int32 = 256,
 ) -> Array[(String, Array[Chunk])] raise WireError {
-  read_frame(data, format, r => {
+  read_frame(data, format, max_depth, r => {
     r.version()
     let envelopes = [r.envelope()]
     while r.pos < data.length() {
@@ -157,9 +160,10 @@ pub fn decode_envelopes(
 pub fn encode_envelopes(
   envelopes : ArrayView[(String, Array[Chunk])],
   format~ : Format = Standard,
+  max_depth~ : Int32 = 256,
 ) -> Bytes raise WireError {
   guard !envelopes.is_empty() else { raise Invalid(3, "expected envelope") }
-  let w = message_writer(format)
+  let w = message_writer(format, max_depth)
   for entry in envelopes {
     w.envelope(entry.0, entry.1)
   }

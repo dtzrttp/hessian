@@ -65,8 +65,8 @@ fn validate_fault(
 }
 
 ///|
-fn message_writer(format : Format) -> Writer {
-  let w = writer(format, true)
+fn message_writer(format : Format, max_depth : Int32) -> Writer raise WireError {
+  let w = writer(format, true, max_depth)
   w.out.write_bytesview(b"H\x02\x00")
   w
 }
@@ -88,9 +88,10 @@ fn validate_method(
 pub fn encode_message(
   message : Message,
   format~ : Format = Standard,
+  max_depth~ : Int32 = 256,
   allow_reserved~ : Bool = false,
 ) -> Bytes raise WireError {
-  let w = message_writer(format)
+  let w = message_writer(format, max_depth)
   match message {
     Call(name, args) => {
       validate_method(name, allow_reserved)
@@ -126,9 +127,10 @@ fn Reader::version(self : Reader) -> Unit raise WireError {
 pub fn decode_message(
   data : Bytes,
   format~ : Format = Standard,
+  max_depth~ : Int32 = 256,
   allow_reserved~ : Bool = false,
 ) -> Message raise WireError {
-  read_frame(data, format, r => {
+  read_frame(data, format, max_depth, r => {
     r.version()
     match r.byte() {
       0x43 => {

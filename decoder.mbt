@@ -2,15 +2,11 @@
 priv struct Reader {
   data : Bytes
   mut pos : Int32
+  max_depth : Int32
   format : Format
   refs : Array[Value]
   classes : Array[(String, Array[String])]
   types : Array[String]
-}
-
-///|
-fn reader(data : Bytes, format : Format) -> Reader {
-  { data, pos: 0, format, refs: [], classes: [], types: [], }
 }
 
 ///|
@@ -71,9 +67,19 @@ fn Reader::count(self : Reader) -> Int32 raise WireError {
 fn[T] read_frame(
   data : Bytes,
   format : Format,
+  max_depth : Int32,
   read : (Reader) -> T raise WireError,
 ) -> T raise WireError {
-  let r = reader(data, format)
+  check_depth_limit(max_depth)
+  let r = Reader::{
+    data,
+    pos: 0,
+    format,
+    max_depth,
+    refs: [],
+    classes: [],
+    types: [],
+  }
   errdefer (for node in r.refs {
     match node {
       List(_, items) | Variable(_, items) => items.clear()

@@ -1,12 +1,22 @@
 ///|
+// The root is at depth zero. Bound recursive calls even for untrusted limits.
+fn check_depth_limit(max_depth : Int32) -> Unit raise WireError {
+  guard max_depth >= 0 && max_depth <= 512 else {
+    raise Invalid(0, "max_depth must be between 0 and 512")
+  }
+}
+
+///|
 /// Encode one self-contained Hessian value. Disable compact forms for
 /// peers that require full-width scalars and explicit lengths.
+/// Use format=Java for hessian-lite. max_depth counts from zero (0..512).
 pub fn encode(
   value : Value,
   format~ : Format = Standard,
+  max_depth~ : Int32 = 256,
   compact~ : Bool = true,
 ) -> Bytes raise WireError {
-  let w = writer(format, compact)
+  let w = writer(format, compact, max_depth)
   w.value(value, 0)
   w.out.to_bytes()
 }
@@ -16,9 +26,10 @@ pub fn encode(
 pub fn encode_many(
   values : ArrayView[Value],
   format~ : Format = Standard,
+  max_depth~ : Int32 = 256,
   compact~ : Bool = true,
 ) -> Bytes raise WireError {
-  let w = writer(format, compact)
+  let w = writer(format, compact, max_depth)
   for v in values {
     w.value(v, 0)
   }
@@ -38,7 +49,7 @@ fn Writer::value(
       }
     _ => ()
   }
-  if depth > 256 {
+  if depth > self.max_depth {
     raise Invalid(self.out.length(), "nesting too deep")
   }
   match value {
@@ -104,11 +115,14 @@ fn Writer::value(
 
 ///|
 /// Decode exactly one value. A trailing byte is an error.
+/// Select format=Java for hessian-lite before decoding, since the 0x5f
+/// payload cannot identify the dialect. max_depth counts from zero (0..512).
 pub fn decode(
   data : Bytes,
   format~ : Format = Standard,
+  max_depth~ : Int32 = 256,
 ) -> Value raise WireError {
-  read_frame(data, format, r => r.value(0))
+  read_frame(data, format, max_depth, r => r.value(0))
 }
 
 ///|
@@ -116,8 +130,9 @@ pub fn decode(
 pub fn decode_many(
   data : Bytes,
   format~ : Format = Standard,
+  max_depth~ : Int32 = 256,
 ) -> Array[Value] raise WireError {
-  read_frame(data, format, r => {
+  read_frame(data, format, max_depth, r => {
     let values = []
     while r.pos < data.length() {
       values.push(r.value(0))
@@ -133,7 +148,7 @@ fn Reader::value(self : Reader, depth : Int32) -> Value raise WireError {
     self.definition()
   }
   let tag = self.peek()
-  if depth > 256 && tag != 0x51 {
+  if depth > self.max_depth && tag != 0x51 {
     raise Invalid(self.pos, "nesting too deep")
   }
   match tag {

@@ -2,6 +2,7 @@
 priv struct Writer {
   out : @buffer.Buffer
   format : Format
+  max_depth : Int32
   compact : Bool
   refs : Index[NodeKey]
   types : Index[String]
@@ -9,11 +10,17 @@ priv struct Writer {
 }
 
 ///|
-fn writer(format : Format, compact : Bool) -> Writer {
+fn writer(
+  format : Format,
+  compact : Bool,
+  max_depth : Int32,
+) -> Writer raise WireError {
+  check_depth_limit(max_depth)
   {
     out: @buffer.Buffer(),
     format,
     compact,
+    max_depth,
     refs: Index(),
     types: Index(),
     classes: Index(),

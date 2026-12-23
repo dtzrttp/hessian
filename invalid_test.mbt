@@ -118,3 +118,73 @@ test "a class definition before a terminal back edge adds no nesting" {
   }
   reject(prefix + declaration + b"N")
 }
+
+///|
+test "custom max_depth allows deeper lists and objects but still rejects excess" {
+  for prefix in [b"\x79".repeat(512), b"C\x01X\x91\x01x" + b"\x60".repeat(512)] {
+    let wire = prefix + b"N"
+    reject(wire)
+    let node = @hessian.decode(wire, max_depth=512)
+    assert_eq(@hessian.encode(node, max_depth=512), wire)
+    try @hessian.encode(node, max_depth=511) catch {
+      @hessian.Invalid(_, "nesting too deep") => ()
+      _ => fail("expected depth error")
+    } noraise {
+      _ => fail("writer ignored max_depth")
+    }
+    try @hessian.decode(wire, max_depth=511) catch {
+      @hessian.Invalid(pos, "nesting too deep") =>
+        assert_eq(pos, prefix.length())
+      _ => fail("expected depth error")
+    } noraise {
+      _ => fail("reader ignored max_depth")
+    }
+  }
+}
+
+///|
+test "max_depth rejects invalid configuration even on empty streams" {
+  for limit in [-1, 513, 2147483647] {
+    try @hessian.encode_many([], max_depth=limit) catch {
+      @hessian.Invalid(0, _) => ()
+      _ => fail("wrong offset")
+    } noraise {
+      _ => fail("invalid writer configuration")
+    }
+    try @hessian.decode_many(b"", max_depth=limit) catch {
+      @hessian.Invalid(0, _) => ()
+      _ => fail("wrong offset")
+    } noraise {
+      _ => fail("invalid reader configuration")
+    }
+  }
+}
+
+///|
+test "depth zero permits a root and a back edge across RPC and envelopes" {
+  let wire = b"H\x02\x00R\x79Q\x90"
+  let msg = @hessian.decode_message(wire, max_depth=0)
+  assert_eq(@hessian.encode_message(msg, max_depth=0), wire)
+  if msg is Reply(List(_, items)) {
+    items.clear()
+  }
+  let nested = @hessian.Value::List(None, [Null])
+  let chunk : @hessian.Chunk = {
+    headers: [("x", nested)],
+    body: b"",
+    footers: [],
+  }
+  let data = @hessian.encode_envelope("e", [chunk], max_depth=1)
+  try @hessian.decode_envelopes(data, max_depth=0) catch {
+    @hessian.Invalid(_, "nesting too deep") => ()
+    _ => fail("wrong error")
+  } noraise {
+    _ => fail("envelope ignored depth")
+  }
+  try @hessian.encode_message(Call("x", [nested]), max_depth=0) catch {
+    @hessian.Invalid(_, "nesting too deep") => ()
+    _ => fail("wrong error")
+  } noraise {
+    _ => fail("call ignored depth")
+  }
+}
