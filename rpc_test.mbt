@@ -154,3 +154,27 @@ test "all three reference tables span arguments and reset per message" {
 test "fault metadata needs string keys, including extensions" {
   bad_rpc(b"H\x02\x00FH\x04code\x10ServiceException\x07message\x00\x91NZ")
 }
+
+///|
+test "standard fault codes follow Web Services section 4.4.2" {
+  for
+    code in [
+      "ProtocolException", "NoSuchObjectException", "NoSuchMethodException", "RequireHeaderException",
+      "ServiceException",
+    ] {
+    let wire = @hessian.encode_message(@hessian.fault(code, "x"))
+    assert_true(@hessian.decode_message(wire) is Fault(_))
+  }
+  for code in ["CustomError", " "] {
+    let msg = @hessian.fault(code, "x")
+    let wire = @hessian.encode_message(msg, format=Java)
+    assert_true(@hessian.decode_message(wire, format=Java) is Fault(_))
+    bad_rpc(wire)
+    try @hessian.encode_message(msg) catch {
+      @hessian.Invalid(_, "unknown fault code") => ()
+      _ => fail("unexpected error")
+    } noraise {
+      _ => fail("nonstandard fault code accepted")
+    }
+  }
+}

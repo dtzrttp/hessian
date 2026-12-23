@@ -24,6 +24,8 @@ pub fn overload_arity(name : String, count : Int32) -> String raise WireError {
 }
 
 ///|
+/// Standard messages require one of the five Hessian 2.0 fault codes.
+/// Java messages also allow nonempty application codes. Checked at encoding.
 pub fn fault(code : String, message : String, detail? : Value) -> Message {
   let fields : Array[(Value, Value)] = [
     (String("code"), String(code)),
@@ -49,7 +51,20 @@ fn validate_fault(
   let mut detail = false
   for entry in entries {
     match entry {
-      (String("code"), String(s)) if !code && !s.is_empty() => code = true
+      (String("code"), String(s)) if !code && !s.is_empty() => {
+        // The standard enumerates five codes. Java servers may add their own.
+        if format == Standard {
+          guard s
+            is ("ProtocolException"
+            | "NoSuchObjectException"
+            | "NoSuchMethodException"
+            | "RequireHeaderException"
+            | "ServiceException") else {
+            raise Invalid(pos, "unknown fault code")
+          }
+        }
+        code = true
+      }
       (String("message"), String(_)) if !message => message = true
       (String("message"), Null) if !message && format == Java => message = true
       (String("detail"), _) if !detail => detail = true

@@ -8,6 +8,7 @@
 | --- | --- | --- |
 | `12.25` | `5f 41 44 00 00`（float32） | `5f 00 00 2f da`（有符号整数乘以 0.001） |
 | `🌍` | `02 f0 9f 8c 8d`（UTF-8） | `02 ed a0 bc ed bc 8d`（CESU-8） |
+| Fault 的 `code` | [规范 §4.4.2](http://hessian.caucho.com/doc/hessian-ws.html) 列出的五种代码 | 可用非空自定义代码 |
 | Fault 的 `message` | 字符串 | 字符串或 null |
 
 **安装**　在调用方模块运行 `moon add dtzrttp/hessian`，在调用包的 `moon.pkg` 中加入 `import { "dtzrttp/hessian" }`。
