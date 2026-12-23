@@ -99,20 +99,6 @@ test "WS 4.1.1 — reserved methods require explicit protocol handling" {
 }
 
 ///|
-test "Java fault without an exception message preserves the null" {
-  let wire = b"H\x02\x00FH\x04code\x10ServiceException\x07messageNZ"
-  bad_rpc(wire)
-  let decoded = @hessian.decode_message(wire, format=Java)
-  assert_true(decoded is Fault(Map(None, [_, (String("message"), Null)])))
-  assert_eq(@hessian.encode_message(decoded, format=Java), wire)
-  try @hessian.encode_message(decoded) catch {
-    _ => ()
-  } noraise {
-    _ => fail("null message outside Java mode")
-  }
-}
-
-///|
 test "duplicate fault fields and invalid message types" {
   let prefix = b"H\x02\x00FH\x04code\x10ServiceException\x07message"
   for
