@@ -67,10 +67,10 @@ test "map and list back edges survive graph round trips" {
 }
 
 ///|
-test "reference indices survive promotion, collisions and back edges" {
+test "reference indices survive equal contents and back edges" {
   let items = []
   let root : @hessian.Value = List(None, items)
-  // Equal shallow hashes must never coalesce distinct nodes.
+  // Equal contents must never coalesce distinct nodes.
   for _ in 0..<64 {
     items.push(Object("Same", [("x", Int(7))]))
   }
@@ -190,4 +190,143 @@ test "string-keyed records remain distinct when the index grows" {
   let copy = @hessian.decode_many(@hessian.encode_many(records))
   assert_false(physical_equal(copy[0], copy[127]))
   assert_true(physical_equal(copy[127], copy[128]))
+}
+
+///|
+test "wide batches preserve late IDs, equal siblings and reverse references" {
+  let rows : Array[@hessian.Value] = []
+  for i in 0..<4096 {
+    let a = ("a", @hessian.Value::Int(7))
+    let b = ("b", @hessian.Value::Int(1))
+    let c = ("c", @hessian.Value::Int(0))
+    let id = ("id", @hessian.Value::Int(i))
+    rows.push(Object("Row", [a, b, c, id]))
+    rows.push(Object("Row", [a, b, c, id, ("z", Null)]))
+    rows.push(Object("Row", [a, b, c, ("id", Int(0))]))
+  }
+  let n = rows.length()
+  for i in 0..<n {
+    rows.push(rows[n - 1 - i])
+  }
+  let wire = @hessian.encode_many(rows)
+  let copy = @hessian.decode_many(wire)
+  for i in 0..<n {
+    guard copy[i] is Object("Row", fields) && fields[3].1 is Int(id) else {
+      fail("missing ID")
+    }
+    assert_eq(id, if i % 3 == 2 { 0 } else { i / 3 })
+    assert_true(physical_equal(copy[i], copy[2 * n - 1 - i]))
+    if i >= 3 {
+      assert_false(physical_equal(copy[i], copy[i - 3]))
+    }
+  }
+  assert_eq(@hessian.encode_many(rows), wire)
+}
+
+///|
+test "different wrappers around one array retain separate reference IDs" {
+  let xs : Array[@hessian.Value] = [Int(0)]
+  let fixed : @hessian.Value = List(None, xs)
+  let variable : @hessian.Value = Variable(None, xs)
+  let other : @hessian.Value = List(None, xs)
+  xs.push(fixed)
+  let view = xs[:]
+  let data = @hessian.encode_many([
+    fixed, variable, other, other, fixed, variable,
+  ])
+  assert_eq(data, b"\x7a\x90Q\x90W\x90Q\x90Z\x7a\x90Q\x90Q\x92Q\x90Q\x91")
+  xs[0] = Null
+  assert_true(view[0] is Null)
+  xs.clear()
+}
+
+///|
+test "encoding failures leave graph contents and reference order intact" {
+  let fields : Array[(String, @hessian.Value)] = [("x", Int(0))]
+  let entries : Array[(@hessian.Value, @hessian.Value)] = [(Null, Int(1))]
+  let empty : Array[@hessian.Value] = []
+  let nodes : Array[@hessian.Value] = [
+    Object("X", fields),
+    Map(None, entries),
+    List(None, empty),
+  ]
+  let expected = @hessian.encode_many(nodes)
+  nodes.push(List(None, [List(None, [Null])]))
+  try @hessian.encode_many(nodes, max_depth=1) catch {
+    @hessian.Invalid(_, _) => ()
+  } noraise {
+    _ => fail("expected depth error")
+  }
+  assert_true(
+    fields is [("x", Int(0))] && entries is [(Null, Int(1))] && empty.is_empty(),
+  )
+  assert_eq(@hessian.encode_many(nodes[:3]), expected)
+}
+
+///|
+test "moving an ID past a constant prefix does not collapse lookup performance" {
+  let early : Array[@hessian.Value] = []
+  let late : Array[@hessian.Value] = []
+  for i in 0..<8192 {
+    let a = ("a", @hessian.Value::Int(1))
+    let b = ("b", @hessian.Value::Int(2))
+    let c = ("c", @hessian.Value::Int(3))
+    let id = ("id", @hessian.Value::Int(i))
+    early.push(Object("Row", [id, a, b, c]))
+    late.push(Object("Row", [a, b, c, id]))
+  }
+  // Compare identical work on this machine, with ample room for GC and jitter.
+  fn fastest(rows : Array[@hessian.Value]) -> Double raise {
+    let size = @hessian.encode_many(rows).length()
+    let mut best = 1.0e30
+    for _ in 0..<4 {
+      let start = @bench.monotonic_clock_start()
+      let wire = @hessian.encode_many(rows)
+      let elapsed = @bench.monotonic_clock_end(start)
+      assert_eq(wire.length(), size)
+      if elapsed < best {
+        best = elapsed
+      }
+    }
+    best
+  }
+  let first = fastest(early)
+  let last = fastest(late)
+  assert_true(
+    last <= 12.0 * first + 1000.0,
+    msg="first=\{first}us last=\{last}us",
+  )
+}
+
+///|
+test "empty payloads preserve capacity and views of cleared arrays" {
+  let empty : Array[@hessian.Value] = []
+  let cap = empty.capacity()
+  let cleared : Array[@hessian.Value] = [String("kept")]
+  let view = cleared[:]
+  cleared.clear()
+  let a : @hessian.Value = List(None, empty)
+  let b : @hessian.Value = List(None, cleared)
+  assert_eq(@hessian.encode_many([a, b, a, b]), b"\x78\x78Q\x90Q\x91")
+  assert_eq(empty.capacity(), cap)
+  assert_true(view[0] is String("kept"))
+}
+
+///|
+test "shared payloads stay readable as envelope headers and footers" {
+  let fields : Array[(String, @hessian.Value)] = [("v", Int(42))]
+  let empty : Array[(String, @hessian.Value)] = []
+  let chunk : @hessian.Chunk = {
+    headers: [("a", Object("A", fields)), ("b", Object("B", empty))],
+    body: b"",
+    footers: fields,
+  }
+  let again : @hessian.Chunk = { headers: empty, body: b"", footers: fields, }
+  let data = @hessian.encode_envelope("e", [chunk, again])
+  let (_, chunks) = @hessian.decode_envelope(data)
+  assert_true(chunks[0].footers is [("v", Int(42))])
+  assert_true(
+    chunks[1].headers.is_empty() && chunks[1].footers is [("v", Int(42))],
+  )
+  assert_true(fields is [("v", Int(42))] && empty.is_empty())
 }

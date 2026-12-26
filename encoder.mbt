@@ -4,7 +4,11 @@ priv struct Writer {
   format : Format
   max_depth : Int32
   compact : Bool
-  refs : Index[NodeKey]
+  mut next_ref : Int32
+  cleared : Array[(Value, Int32)]
+  lists : Array[Slot[Value]]
+  maps : Array[Slot[(Value, Value)]]
+  objects : Array[Slot[(String, Value)]]
   types : Index[String]
   classes : Index[(String, Array[String])]
 }
@@ -21,7 +25,11 @@ fn writer(
     format,
     compact,
     max_depth,
-    refs: Index(),
+    next_ref: 0,
+    cleared: [],
+    lists: [],
+    maps: [],
+    objects: [],
     types: Index(),
     classes: Index(),
   }

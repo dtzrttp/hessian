@@ -76,8 +76,12 @@ fn Writer::headers(
   self : Writer,
   pairs : Array[(String, Value)],
 ) -> Unit raise WireError {
-  self.integer(pairs.length())
-  for pair in pairs {
+  // A header array may also be the payload of an earlier object.
+  let slot = self.objects.get(marker_index(self.objects, pairs, p => p.1))
+  let n = if slot is Some(s) { s.length() } else { pairs.length() }
+  self.integer(n)
+  for i in 0..<n {
+    let pair = if i == 0 && slot is Some(s) { s.at(0) } else { pairs[i] }
     self.string(pair.0)
     self.value(pair.1, 0)
   }
@@ -135,6 +139,7 @@ pub fn encode_envelope(
   max_depth~ : Int32 = 256,
 ) -> Bytes raise WireError {
   let w = message_writer(format, max_depth)
+  defer w.restore()
   w.envelope(name, chunks)
   w.out.to_bytes()
 }
@@ -164,6 +169,7 @@ pub fn encode_envelopes(
 ) -> Bytes raise WireError {
   guard !envelopes.is_empty() else { raise Invalid(3, "expected envelope") }
   let w = message_writer(format, max_depth)
+  defer w.restore()
   for entry in envelopes {
     w.envelope(entry.0, entry.1)
   }

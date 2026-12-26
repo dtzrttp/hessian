@@ -107,6 +107,7 @@ pub fn encode_message(
   allow_reserved~ : Bool = false,
 ) -> Bytes raise WireError {
   let w = message_writer(format, max_depth)
+  defer w.restore()
   match message {
     Call(name, args) => {
       validate_method(name, allow_reserved)

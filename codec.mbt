@@ -17,6 +17,7 @@ pub fn encode(
   compact~ : Bool = true,
 ) -> Bytes raise WireError {
   let w = writer(format, compact, max_depth)
+  defer w.restore()
   w.value(value, 0)
   w.out.to_bytes()
 }
@@ -30,6 +31,7 @@ pub fn encode_many(
   compact~ : Bool = true,
 ) -> Bytes raise WireError {
   let w = writer(format, compact, max_depth)
+  defer w.restore()
   for v in values {
     w.value(v, 0)
   }
@@ -43,25 +45,11 @@ fn Writer::value(
   depth : Int32,
 ) -> Unit raise WireError {
   match value {
-    List(_, _) | Variable(_, _) | Map(_, _) | Object(_, _) =>
-      if self.seen(value) {
+    List(t, items) | Variable(t, items) => {
+      guard self.enter(value, depth, self.lists, items, x => x, x => x)
+        is Some(xs) else {
         return
       }
-    _ => ()
-  }
-  if depth > self.max_depth {
-    raise Invalid(self.out.length(), "nesting too deep")
-  }
-  match value {
-    Null => self.byte(0x4e)
-    Bool(b) => self.byte(if b { 0x54 } else { 0x46 })
-    Int(i) => self.integer(i)
-    Long(n) => self.long(n)
-    Double(d) => self.double(d)
-    Date(ms) => self.date(ms)
-    String(s) => self.string(s)
-    Binary(b) => self.binary(b)
-    List(t, xs) | Variable(t, xs) => {
       let stream = value is Variable(_, _)
       let short = self.compact && xs.length() <= 7
       let typed = t is Some(_)
@@ -78,27 +66,36 @@ fn Writer::value(
       if !stream && !short {
         self.integer(xs.length())
       }
-      for x in xs {
-        self.value(x, depth + 1)
+      for i in 0..<xs.length() {
+        self.value(xs.at(i), depth + 1)
       }
       if stream {
         self.byte(0x5a)
       }
     }
-    Map(t, pairs) => {
+    Map(t, items) => {
+      guard self.enter(value, depth, self.maps, items, p => p.1, x => (Null, x))
+        is Some(pairs) else {
+        return
+      }
       if t is Some(name) {
         self.byte(0x4d)
         self.type_name(name)
       } else {
         self.byte(0x48)
       }
-      for pair in pairs {
+      for i in 0..<pairs.length() {
+        let pair = pairs.at(i)
         self.value(pair.0, depth + 1)
         self.value(pair.1, depth + 1)
       }
       self.byte(0x5a)
     }
-    Object(name, fields) => {
+    Object(name, items) => {
+      guard self.enter(value, depth, self.objects, items, p => p.1, x => ("", x))
+        is Some(fields) else {
+        return
+      }
       let id = self.definition(name, fields)
       if self.compact && id < 16 {
         self.byte(0x60 + id)
@@ -106,10 +103,20 @@ fn Writer::value(
         self.byte(0x4f)
         self.integer(id)
       }
-      for field in fields {
-        self.value(field.1, depth + 1)
+      for i in 0..<fields.length() {
+        self.value(fields.at(i).1, depth + 1)
       }
     }
+    _ if depth > self.max_depth =>
+      raise Invalid(self.out.length(), "nesting too deep")
+    Null => self.byte(0x4e)
+    Bool(b) => self.byte(if b { 0x54 } else { 0x46 })
+    Int(i) => self.integer(i)
+    Long(n) => self.long(n)
+    Double(d) => self.double(d)
+    Date(ms) => self.date(ms)
+    String(s) => self.string(s)
+    Binary(b) => self.binary(b)
   }
 }
 

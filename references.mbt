@@ -1,6 +1,5 @@
 ///|
-/// Keep singletons inline and defer hashing until a message has more than
-/// 16 entries. On promotion, preserve even in-progress parent indices.
+/// Type names and class signatures use content equality. Keep small tables inline.
 priv enum Entries[K] {
   Empty
   Single(K)
@@ -58,68 +57,127 @@ fn[K : Eq + Hash] Index::intern(self : Index[K], key : K) -> (Int32, Bool) {
 }
 
 ///|
-/// Keys live only during one synchronous write. Only identity determines
-/// equality, including when two nodes have identical fields.
-priv struct NodeKey(Value)
-
-///|
-impl Eq for NodeKey with fn equal(a, b) {
-  physical_equal(a.0, b.0)
+/// During a synchronous write, borrow slot zero of each payload array for
+/// a direct index. Keep the original item here and restore it on any exit.
+/// Separate wrappers can share one array, so only the wrapper decides identity.
+priv struct Slot[T] {
+  node : Value
+  id : Int32
+  items : Array[T]
+  first : T?
+  previous : Int32
 }
 
 ///|
-/// Sample immediate scalars without following edges into another node.
-fn hash_scalar(h : Hasher, v : Value) -> Unit {
-  match v {
-    Int(i) => h.combine_int(i)
-    Long(i) | Date(i) => h.combine_int64(i)
-    Double(x) => h.combine_double(x)
-    Bool(b) => h.combine_bool(b)
-    String(s) => h.combine_string(s)
-    Binary(b) => h.combine_int(b.length())
-    _ => ()
+fn[T] Slot::length(self : Slot[T]) -> Int32 {
+  if self.first is None {
+    0
+  } else {
+    self.items.length()
   }
 }
 
 ///|
-impl Hash for NodeKey with fn hash_combine(key, h) {
-  match key.0 {
-    List(t, xs) | Variable(t, xs) => {
-      h.combine(t)
-      h.combine_int(xs.length())
-      for i in 0..<xs.length().min(3) {
-        hash_scalar(h, xs[i])
-      }
-    }
-    Map(t, entries) => {
-      h.combine(t)
-      h.combine_int(entries.length())
-      for i in 0..<entries.length().min(3) {
-        hash_scalar(h, entries[i].0)
-        hash_scalar(h, entries[i].1)
-      }
-    }
-    Object(name, fields) => {
-      h.combine_string(name)
-      h.combine_int(fields.length())
-      for i in 0..<fields.length().min(3) {
-        hash_scalar(h, fields[i].1)
-      }
-    }
-    _ => ()
+fn[T] Slot::at(self : Slot[T], i : Int32) -> T {
+  if i == 0 && self.first is Some(item) {
+    item
+  } else {
+    self.items[i]
   }
 }
 
 ///|
-/// Reserve the wire index before descending so a back edge sees its parent.
-fn Writer::seen(self : Writer, value : Value) -> Bool {
-  let (id, fresh) = self.refs.intern(NodeKey(value))
-  if fresh {
-    return false
+/// An ordinary integer can look like an index. Always check array identity.
+fn[T] marker_index(
+  slots : Array[Slot[T]],
+  items : Array[T],
+  tag : (T) -> Value,
+) -> Int32 {
+  if !items.is_empty() &&
+    tag(items[0]) is Int(i) &&
+    slots.get(i) is Some(slot) &&
+    physical_equal(items, slot.items) {
+    i
+  } else {
+    -1
   }
-  self.byte(0x51)
-  self.integer(id)
-  true
+}
+
+///|
+fn[T] Writer::enter(
+  self : Writer,
+  node : Value,
+  depth : Int32,
+  slots : Array[Slot[T]],
+  items : Array[T],
+  tag : (T) -> Value,
+  mark : (Value) -> T,
+) -> Slot[T]? raise WireError {
+  let previous = marker_index(slots, items, tag)
+  let mut cursor = previous
+  while cursor >= 0 {
+    let slot = slots[cursor]
+    if physical_equal(node, slot.node) {
+      self.byte(0x51)
+      self.integer(slot.id)
+      return None
+    }
+    cursor = slot.previous
+  }
+  // A cleared array may still have views into the unused buffer.
+  let cleared = items.is_empty() && items.capacity() > 0
+  if cleared {
+    for pair in self.cleared {
+      if physical_equal(node, pair.0) {
+        self.byte(0x51)
+        self.integer(pair.1)
+        return None
+      }
+    }
+  }
+  if depth > self.max_depth {
+    raise Invalid(self.out.length(), "nesting too deep")
+  }
+  let first = match slots.get(previous) {
+    Some(slot) => slot.first
+    None => items.get(0)
+  }
+  let slot = Slot::{ node, id: self.next_ref, items, first, previous, }
+  self.next_ref += 1
+  if cleared {
+    self.cleared.push((node, slot.id))
+  } else {
+    let index = mark(Int(slots.length()))
+    if items.is_empty() {
+      items.push(index)
+    } else {
+      items[0] = index
+    }
+    slots.push(slot)
+  }
+  Some(slot)
+}
+
+///|
+fn[T] restore(slots : Array[Slot[T]]) -> Unit {
+  for slot in slots {
+    if slot.previous < 0 {
+      match slot.first {
+        Some(x) => slot.items[0] = x
+        None => {
+          slot.items.clear()
+          slot.items.shrink_to_fit()
+        }
+      }
+    }
+  }
+}
+
+///|
+fn Writer::restore(self : Writer) -> Unit {
+  restore(self.lists)
+  restore(self.maps)
+  restore(self.objects)
 }
 
 ///|
@@ -136,9 +194,9 @@ fn Writer::type_name(self : Writer, name : String) -> Unit raise WireError {
 fn Writer::definition(
   self : Writer,
   name : String,
-  fields : Array[(String, Value)],
+  fields : Slot[(String, Value)],
 ) -> Int32 raise WireError {
-  let keys = fields.map(pair => pair.0)
+  let keys = [ for j in 0..<fields.length() => fields.at(j).0 ]
   let (i, fresh) = self.classes.intern((name, keys))
   if !fresh {
     return i

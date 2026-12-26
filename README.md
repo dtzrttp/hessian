@@ -57,7 +57,7 @@ fn main raise {
 | Call、Reply、Fault、方法重载 | Hessian 1.0 旧报文 |
 | 连续分包、连续信封及其头尾字段 | 信封压缩、加密 |
 
-值、RPC 和信封的 `max_depth` 默认为 256，可设为 0–512。根节点计 0，回指不增加深度。Native 下用完循环图后请断开回边。协议处理程序可传 `allow_reserved=true` 使用 `_hessian_` 保留方法名。
+值、RPC 和信封的 `max_depth` 默认为 256，可设为 0–512。根节点计 0，回指不增加深度。编码期间会临时借用复合值的数组首项，返回或报错时恢复，请勿并发访问同一对象图。Native 下用完循环图后请断开回边。协议处理程序可传 `allow_reserved=true` 使用 `_hessian_` 保留方法名。
 
 **运行**（moonc ≥ 1.0.0-rc1）
 
